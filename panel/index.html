@@ -355,6 +355,7 @@ let CLAVE_PUBLICA_ACTUAL = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEho+N+NeVvFrKxnW7
 let CLIENTES=[], USO=[], SOL=[], PERFILES=[], LICS=[], chartTop, chartDia;
 let PERFIL=null, ES_ADMIN=false;
 let CLAVE_PRIV=null;      // CryptoKey privada en memoria (nunca se guarda)
+let _transferDe=null;    // id de licencia que se está transfiriendo a otra PC
 let CLAVE_COINCIDE=false; // la privada cargada corresponde a la pública del plugin
 
 // ================= utilidades cripto =================
@@ -514,12 +515,13 @@ function pintaResumen(){
   const activos=new Set(USO.filter(x=>new Date(x.creado)>=hace30).map(x=>x.codigo_pc));
   const hoyN=USO.filter(x=>x.creado.slice(0,10)===hoy).length;
   const pend=SOL.filter(s=>s.estado==='pendiente').length;
+  const porVencer=LICS.filter(l=>(l.estado||'activa')==='activa' && l.vence && diasVence(l.vence)>=0 && diasVence(l.vence)<=30).length;
   const kpis=[
     ['Clientes', CLIENTES.filter(c=>c.estado==='cliente').length],
     ['Prospectos', CLIENTES.filter(c=>c.estado==='prospecto').length],
     ['Solicitudes pendientes', pend],
+    ['Licencias por vencer (30d)', porVencer],
     ['Cuentas activas (30 d)', activos.size],
-    ['Comandos hoy', hoyN],
     ['Comandos (total)', USO.length],
   ];
   document.getElementById('kpis').innerHTML=kpis.map(k=>`<div class="tarjeta"><div class="n">${k[1]}</div><div class="e">${k[0]}</div></div>`).join('');
@@ -565,6 +567,7 @@ async function rechazar(id){
 
 // ================= ADMIN: emisión =================
 function abrirEmit(s){
+  _transferDe=null;
   const pf=perfilDe(s.user_id);
   document.getElementById('eSolId').value=s.id;
   document.getElementById('eUserId').value=s.user_id;
@@ -578,6 +581,7 @@ function abrirEmit(s){
   document.getElementById('emitBg').classList.remove('oculto');
 }
 function emitirDirecta(){
+  _transferDe=null;
   document.getElementById('eSolId').value='';
   document.getElementById('eUserId').value='';
   document.getElementById('eCliente').value='';
@@ -623,7 +627,9 @@ async function firmarYEmitir(){
   const datos={nombre:cliente,empresa:pf.empresa||null,contacto:pf.contacto||null,codigo_pc:pc,plan,estado:'cliente',vence:vence||null};
   if(existe) await sb.from('clientes').update(datos).eq('id',existe.id);
   else await sb.from('clientes').insert(datos);
-  sal.innerHTML='<p class="ok">Licencia emitida. El cliente ya la ve en su portal.</p><div class="lic">'+esc(texto)+'</div>';
+  let extra='';
+  if(_transferDe){ await sb.from('licencias').update({estado:'revocada'}).eq('id',_transferDe); _transferDe=null; extra=' La licencia anterior quedó revocada.'; }
+  sal.innerHTML='<p class="ok">Licencia emitida.'+extra+'</p><div class="lic">'+esc(texto)+'</div>';
   cargarAdmin();
 }
 
@@ -764,6 +770,7 @@ async function borrarCliente(){
 }
 
 // ================= ADMIN: licencias =================
+function diasVence(v){ if(!v) return 99999; return Math.ceil((new Date(v+'T23:59:59')-Date.now())/864e5); }
 function pintaLicencias(){
   document.getElementById('vacioLic').classList.toggle('oculto',LICS.length>0);
   document.getElementById('tbLic').innerHTML=LICS.map(l=>{
@@ -771,14 +778,38 @@ function pintaLicencias(){
     const nom=l.cliente||pf.nombre||'—';
     const est=l.estado||'activa';
     const ch=est==='activa'?'emit':est==='pausada'?'pend':'rech';
+    const d=diasVence(l.vence);
+    const venceTxt = l.vence ? (d<0?('<span class="err">'+l.vence+' (vencida)</span>') : (d<=30?('<span class="warn">'+l.vence+' ('+d+'d)</span>') : l.vence)) : '—';
     let acc=`<button onclick="verLic('${l.id}')">Ver</button> `;
-    if(est==='activa') acc+=`<button onclick="cambiarEstado('${l.id}','pausada')">Pausar</button> <button class="peligro" onclick="cambiarEstado('${l.id}','revocada')">Revocar</button>`;
-    else if(est==='pausada') acc+=`<button class="pri" onclick="cambiarEstado('${l.id}','activa')">Reactivar</button> <button class="peligro" onclick="cambiarEstado('${l.id}','revocada')">Revocar</button>`;
-    else acc+=`<button class="pri" onclick="cambiarEstado('${l.id}','activa')">Reactivar</button>`;
+    if(est==='activa') acc+=`<button onclick="cambiarEstado('${l.id}','pausada')">Pausar</button> <button class="peligro" onclick="cambiarEstado('${l.id}','revocada')">Revocar</button> `;
+    else if(est==='pausada') acc+=`<button class="pri" onclick="cambiarEstado('${l.id}','activa')">Reactivar</button> <button class="peligro" onclick="cambiarEstado('${l.id}','revocada')">Revocar</button> `;
+    else acc+=`<button class="pri" onclick="cambiarEstado('${l.id}','activa')">Reactivar</button> `;
+    acc+=`<button onclick="transferirLic('${l.id}')">Transferir</button> <button class="peligro" onclick="eliminarLic('${l.id}')">Eliminar</button>`;
     return `<tr><td>${(l.creado||'').slice(0,10)}</td><td>${esc(nom)}</td><td class="mono">${esc(l.codigo_pc)}</td>
-      <td>${esc(l.plan)}</td><td>${l.vence||'—'}</td><td><span class="chip ${ch}">${est}</span></td>
+      <td>${esc(l.plan)}</td><td>${venceTxt}</td><td><span class="chip ${ch}">${est}</span></td>
       <td style="white-space:nowrap">${acc}</td></tr>`;
   }).join('');
+}
+function eliminarLic(id){ (async()=>{
+  if(!(await confirmar('¿Eliminar esta licencia del registro?\n(No afecta a un plugin ya activado; para cortar el acceso usa Revocar.)'))) return;
+  const r=await sb.from('licencias').delete().eq('id',id);
+  if(r.error){ avisar('No se pudo eliminar: '+r.error.message); return; }
+  cargarAdmin();
+})(); }
+function transferirLic(id){
+  const l=LICS.find(x=>String(x.id)===String(id)); if(!l) return;
+  const pf=perfilDe(l.user_id);
+  _transferDe=l.id;
+  document.getElementById('eSolId').value='';
+  document.getElementById('eUserId').value=l.user_id||'';
+  document.getElementById('eCliente').value=l.cliente||pf.nombre||'';
+  document.getElementById('eCodigo').value='';
+  document.getElementById('ePlan').value=l.plan||'anual';
+  document.getElementById('eVence').value=l.vence||'';
+  document.getElementById('eActu').value=l.actualizaciones||'';
+  document.getElementById('eSalida').innerHTML='<p class="msg">Transferencia: pega el <b>nuevo código de PC</b> del cliente. Al emitir, la licencia anterior se <b>revoca</b> para que su PC vieja deje de funcionar.</p>';
+  pintaEstadoClaveEmit();
+  document.getElementById('emitBg').classList.remove('oculto');
 }
 function verLic(id){
   const l=LICS.find(x=>String(x.id)===String(id)); if(!l)return;
