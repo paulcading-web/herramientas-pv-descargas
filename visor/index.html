@@ -75,7 +75,7 @@ button{font:inherit;color:inherit}
   <div class="body">
     <h3>Vista rápida</h3>
     <div class="pre"><button class="chip on" data-p="sup">Solo superficie</button><button class="chip" data-p="all">Todo el paquete</button></div>
-    <h3>Ir a PK · eje R1_JL</h3><div class="pre"><button class="chip on" id="ejeTog" style="flex-basis:100%">Eje y PK en el modelo</button><input id="pkIn" inputmode="decimal" placeholder="3+245" aria-label="Progresiva"><button class="chip" id="pkGo">Ir</button></div>
+    <h3>Ir a PK o ver su sección · eje R1_JL</h3><div class="pre"><button class="chip on" id="ejeTog" style="flex-basis:100%">Eje y PK en el modelo</button><input id="pkIn" inputmode="decimal" placeholder="3+245" aria-label="Progresiva"><button class="chip" id="pkGo">Ir</button><button class="chip" id="secGo">Sección</button></div>
     <h3>Materiales <small style="font-weight:400">· toca el cuadro de color para cambiarlo</small></h3><div id="mats"></div>
     <div class="pre" style="margin-top:10px"><button class="chip" id="resetCol">Colores por defecto</button></div>
     <h3>Carpetas</h3><div id="cars"></div>
@@ -97,6 +97,7 @@ button{font:inherit;color:inherit}
   <button class="ib" id="v3d" title="Vista 3D"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>3D</button>
   <button class="ib" id="vSel" title="Acercar a lo seleccionado"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20M11 8v6M8 11h6"/></svg>Enfocar</button>
   <button class="ib" id="vGps" title="Mi ubicación (toca otra vez para seguirte, otra más para apagar)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg><span id="gpsL">GPS</span></button>
+  <button class="ib" id="vMed" title="Medir distancia, desnivel y pendiente entre dos puntos"><svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg>Medir</button>
 </nav>
 <div id="hint">1 dedo: girar · 2 dedos: mover y zoom · doble toque: acercar</div>
 <style>
@@ -107,6 +108,13 @@ button{font:inherit;color:inherit}
 #pkIn{min-height:40px;width:130px;padding:6px 10px;border-radius:20px;border:1px solid var(--line);background:transparent;color:var(--ink);font:inherit}
 </style>
 <div id="gpsBox" role="status"></div>
+<style>
+#secc{position:fixed;z-index:5;left:0;right:0;bottom:0;height:min(58vh,460px);background:var(--panel);border-top:1px solid var(--line);display:none;flex-direction:column;padding-bottom:env(safe-area-inset-bottom);backdrop-filter:blur(8px)}
+#secc.on{display:flex}#secc header{display:flex;align-items:center;padding:8px 12px;gap:8px}#secc header b{flex:1;font-size:15px}
+#secC{flex:1;width:100%;min-height:0;display:block}
+#secL{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 12px 10px;font-size:12px;color:var(--mute)}#secL i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+</style>
+<section id="secc" aria-label="Sección transversal"><header><b id="secT">Sección</b><button class="ib" id="secX" aria-label="Cerrar sección">×</button></header><canvas id="secC"></canvas><div id="secL"></div></section>
 <canvas id="c"></canvas>
 
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
@@ -289,6 +297,73 @@ function dibujarEje(){
 // cuantas etiquetas segun el zoom: lejos solo km, medio cada 500 m, cerca cada 100 m
 const _r1=renderer.render.bind(renderer);renderer.render=(sc,c)=>{if(ejeGrupo.visible&&ejeEtq.length){const d=c.position.distanceTo(pivote),paso=d>4000?1000:d>1200?500:d>350?100:20,h=.038;
   for(const e of ejeEtq){e.visible=e.userData.s%paso===0;{const f=e.userData.s%1000===0?1.15:e.userData.s%100===0?1:.8;e.scale.set(h*e.userData.asp*f/cam.aspect,h*f,1)}}}_r1(sc,c)};
+// ---- medir: toca dos puntos -> distancia, desnivel y pendiente ----
+let medirOn=false,medP=[];const medGrupo=new THREE.Group();scene.add(medGrupo);
+const bolaMed=()=>{const m=new THREE.Mesh(new THREE.SphereGeometry(1,14,10),new THREE.MeshBasicMaterial({color:0x00e5ff,depthTest:false}));m.renderOrder=21;return m};
+function limpiarMed(){while(medGrupo.children.length){const o=medGrupo.children.pop();o.geometry?.dispose();o.material?.map?.dispose();o.material?.dispose()}medP=[];need=true}
+function medirPunto(h){
+  if(!h)return;if(medP.length>=2)limpiarMed();
+  const P=h.point.clone();medP.push(P);const b=bolaMed();b.position.copy(P);b.userData.bola=1;medGrupo.add(b);
+  if(medP.length===1){$('iM').textContent='Medir';$('iG').textContent='Toca el segundo punto';$('iT').innerHTML='';$('info').classList.add('on')}
+  else{const [A,B]=medP;const dh=Math.hypot(B.x-A.x,B.z-A.z),dz=B.y-A.y,di=A.distanceTo(B),pend=dh>0.001?dz/dh*100:0;
+    const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([A,B]),new THREE.LineBasicMaterial({color:0x00e5ff,depthTest:false}));l.renderOrder=21;medGrupo.add(l);
+    const e=etiqueta(`${dh.toFixed(2)} m · ${pend>=0?'+':''}${pend.toFixed(2)} %`,false);e.position.copy(A).lerp(B,.5);e.userData.s=-1;medGrupo.add(e);
+    const f=v=>v.toLocaleString('es-PE',{minimumFractionDigits:2,maximumFractionDigits:2});
+    let ext='';const pa=proyectar(info.origen[0]+A.x,info.origen[1]-A.z),pb=proyectar(info.origen[0]+B.x,info.origen[1]-B.z);
+    if(pa&&pb&&pa.d<80&&pb.d<80)ext=`<tr><td>Entre PK</td><td>${fPK(pa.s)} y ${fPK(pb.s)}</td></tr>`;
+    $('iM').textContent='Medición';$('iG').textContent='Toca otro punto para medir de nuevo · botón Medir para salir';
+    $('iT').innerHTML=`<tr><td>Distancia horizontal</td><td>${f(dh)} m</td></tr><tr><td>Distancia inclinada</td><td>${f(di)} m</td></tr><tr><td>Desnivel</td><td>${dz>=0?'+':''}${f(dz)} m</td></tr><tr><td>Pendiente</td><td>${pend>=0?'+':''}${f(pend)} %</td></tr>${ext}`;
+    $('info').classList.add('on')}
+  need=true}
+$('vMed').onclick=()=>{medirOn=!medirOn;$('vMed').classList.toggle('on',medirOn);limpiarMed();
+  if(medirOn){marcar(null);$('iM').textContent='Medir';$('iG').textContent='Toca el primer punto sobre el modelo';$('iT').innerHTML='';$('info').classList.add('on')}else $('info').classList.remove('on')};
+// las bolas de medir mantienen su tamaño en pantalla
+const _r2=renderer.render.bind(renderer);renderer.render=(sc,c)=>{for(const o of medGrupo.children){if(o.userData.bola)o.scale.setScalar(Math.max(.15,c.position.distanceTo(o.position)*.008));
+  else if(o.isSprite){const h=.034;o.scale.set(h*o.userData.asp/cam.aspect,h,1)}}_r2(sc,c)};
+
+// ---- sección transversal en un PK ----
+function puntoEje(s){const ej=EJES[0];if(!ej)return null;const p=ej.p;s=Math.max(p[0][0],Math.min(p[p.length-1][0],s));
+  let i=p.findIndex(q=>q[0]>=s);if(i<1)i=1;const [s0,x0,y0]=p[i-1],[s1,x1,y1]=p[i];const t=(s-s0)/((s1-s0)||1);
+  const dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy)||1;return {s,E:x0+t*dx,N:y0+t*dy,tx:dx/L,ty:dy/L}}
+function seccion(s){
+  const pe=puntoEje(s);if(!pe||!info)return;const O=info.origen;
+  // plano vertical por el punto, normal = tangente del eje (en escena: x=E, z=-N)
+  const px=pe.E-O[0],pz=-(pe.N-O[1]),nx=pe.tx,nz=-pe.ty;   // normal
+  const ux=pe.ty,uz=pe.tx;                                   // eje lateral: + = derecha
+  const segs=[],v=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()],ANCHO=60;
+  root.traverse(o=>{if(!o.isMesh||!o.visible||!o.userData.p)return;const g=o.geometry;if(!g.boundingBox)g.computeBoundingBox();
+    const bb=g.boundingBox.clone().applyMatrix4(o.matrixWorld);
+    const cx=Math.max(bb.min.x,Math.min(px,bb.max.x)),cz=Math.max(bb.min.z,Math.min(pz,bb.max.z));if(Math.hypot(cx-px,cz-pz)>ANCHO)return;
+    const pos=g.attributes.position,idx=g.index,n=idx?idx.count:pos.count,col='#'+o.material.color.getHexString(),mat=o.userData.p.material;
+    for(let t=0;t<n;t+=3){const d=[];for(let k=0;k<3;k++){v[k].fromBufferAttribute(pos,idx?idx.getX(t+k):t+k).applyMatrix4(o.matrixWorld);d[k]=(v[k].x-px)*nx+(v[k].z-pz)*nz}
+      if((d[0]>0&&d[1]>0&&d[2]>0)||(d[0]<0&&d[1]<0&&d[2]<0))continue;
+      const pts=[];for(let k=0;k<3;k++){const a=v[k],b=v[(k+1)%3],da=d[k],db=d[(k+1)%3];if((da<=0&&db>0)||(da>0&&db<=0)){const r=da/(da-db);
+        const x=a.x+(b.x-a.x)*r,y=a.y+(b.y-a.y)*r,z=a.z+(b.z-a.z)*r;pts.push([(x-px)*ux+(z-pz)*uz,O[2]+y])}}
+      if(pts.length===2&&Math.abs(pts[0][0])<ANCHO&&Math.abs(pts[1][0])<ANCHO)segs.push([pts[0],pts[1],col,mat])}});
+  dibujarSeccion(pe,segs);
+}
+function dibujarSeccion(pe,segs){
+  $('secc').classList.add('on');$('secT').textContent=`Sección PK ${fPK(pe.s)} · eje R1_JL`;
+  const cv=$('secC'),W=cv.clientWidth,H=cv.clientHeight,dpr=Math.min(devicePixelRatio,2);cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
+  g.fillStyle='#15181c';g.fillRect(0,0,W,H);
+  if(!segs.length){g.fillStyle='#9aa3ad';g.font='14px Inter,sans-serif';g.fillText('No hay elementos visibles en este PK.',16,30);$('secL').innerHTML='';return}
+  let x0=1e9,x1=-1e9,z0=1e9,z1=-1e9;for(const [a,b] of segs)for(const q of [a,b]){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);z0=Math.min(z0,q[1]);z1=Math.max(z1,q[1])}
+  const m=30,ex=Math.max(1,Math.min(3,((x1-x0)/(z1-z0||1))*(H-2*m)/(W-2*m)*.6));          // exageración vertical suave si la sección es muy plana
+  const k=Math.min((W-2*m)/((x1-x0)||1),(H-2*m)/(((z1-z0)||1)*ex));
+  const X=x=>m+(x-x0)*k+((W-2*m)-(x1-x0)*k)/2,Z=z=>H-m-(z-z0)*k*ex-((H-2*m)-(z1-z0)*k*ex)/2;
+  // grilla cada 1/2/5/10 m
+  const paso=[1,2,5,10,20].find(p=>p*k>=40)||50;g.strokeStyle='#2c323a';g.fillStyle='#9aa3ad';g.font='11px Inter,sans-serif';g.lineWidth=1;
+  for(let x=Math.ceil(x0/paso)*paso;x<=x1;x+=paso){g.beginPath();g.moveTo(X(x),m*.5);g.lineTo(X(x),H-m*.6);g.stroke();g.fillText((x>0?'+':'')+x,X(x)+2,H-6)}
+  const pz=[0.5,1,2,5,10].find(p=>p*k*ex>=30)||20;
+  for(let z=Math.ceil(z0/pz)*pz;z<=z1;z+=pz){g.beginPath();g.moveTo(m*.5,Z(z));g.lineTo(W-m*.3,Z(z));g.stroke();g.fillText(z.toFixed(pz<1?1:0),2,Z(z)-2)}
+  g.strokeStyle='#e53935';g.setLineDash([6,4]);g.beginPath();g.moveTo(X(0),m*.4);g.lineTo(X(0),H-m*.6);g.stroke();g.setLineDash([]);
+  g.lineWidth=2;const usados={};for(const [a,b,c,mt] of segs){g.strokeStyle=c;g.beginPath();g.moveTo(X(a[0]),Z(a[1]));g.lineTo(X(b[0]),Z(b[1]));g.stroke();usados[mt]=c}
+  g.fillStyle='#e53935';g.font='600 12px Inter,sans-serif';g.fillText('Eje',X(0)+4,m*.4+10);
+  $('secL').innerHTML=Object.entries(usados).map(([mt,c])=>`<span><i style="background:${c}"></i>${esc(mt)}</span>`).join('')+(ex>1.01?`<span>Exageración vertical ×${ex.toFixed(1)}</span>`:'')+`<span>Izq − · Der +</span>`;
+}
+$('secX').onclick=()=>$('secc').classList.remove('on');
+$('secGo').onclick=()=>{const t=$('pkIn').value.trim().replace(',','.');const s=t.includes('+')?(+t.split('+')[0])*1000+(+t.split('+')[1]):+t;
+  if(!isFinite(s)||!t){$('pkIn').style.borderColor='#e5534b';return}$('pkIn').style.borderColor='';$('sheet').classList.remove('on');seccion(s)};
 $('pkGo').onclick=irPK;
 $('ejeTog').onclick=()=>{ejeGrupo.visible=!ejeGrupo.visible;$('ejeTog').classList.toggle('on',ejeGrupo.visible);need=true};
 if(location.hash==='#gps'&&!enMarco)setTimeout(()=>$('vGps').click(),1500);$('pkIn').onkeydown=e=>{if(e.key==='Enter')irPK()};
@@ -394,7 +469,7 @@ function fin(e){
   if(tapInfo&&ptrs.size===0&&performance.now()-tapInfo.t<400){
     const ahora=performance.now(),doble=ahora-ultimoTap<350&&Math.hypot(e.clientX-ultXY[0],e.clientY-ultXY[1])<30;
     const h=golpe(e.clientX,e.clientY);
-    if(doble){if(h)acercar(h.point);ultimoTap=0}else{marcar(h);ultimoTap=ahora}
+    if(medirOn){medirPunto(h);ultimoTap=0}else if(doble){if(h)acercar(h.point);ultimoTap=0}else{marcar(h);ultimoTap=ahora}
     ultXY=[e.clientX,e.clientY];
   }
   if(ptrs.size===1){const [k,p]=[...ptrs.entries()][0];gesto={tipo:'orb',ref:punto(p.x,p.y)};pivote.copy(gesto.ref);piv.position.copy(gesto.ref)}
@@ -452,7 +527,8 @@ function marcar(hit){
   $('iM').textContent=p.material;
   $('iG').textContent=`${p.carpeta} › ${p.grupo.split('/').pop()} · ${p.archivo}`;
   const f=v=>v.toLocaleString('es-PE',{minimumFractionDigits:3,maximumFractionDigits:3});
-  $('iT').innerHTML=`<tr><td>Este</td><td>${f(O[0]+q.x)}</td></tr><tr><td>Norte</td><td>${f(O[1]-q.z)}</td></tr><tr><td>Cota</td><td>${f(O[2]+q.y)}</td></tr>`;
+  const pk=proyectar(O[0]+q.x,O[1]-q.z);const fk=pk&&pk.d<300?`<tr><td>PK (${esc(pk.eje)})</td><td>${fPK(pk.s)}</td></tr><tr><td>Desfase</td><td>${pk.d<0.05?'sobre el eje':f(pk.d).replace(/0$/,'')+' m '+(pk.lado==='izq'?'izq':'der')}</td></tr>`:'';
+  $('iT').innerHTML=`<tr><td>Este</td><td>${f(O[0]+q.x)}</td></tr><tr><td>Norte</td><td>${f(O[1]-q.z)}</td></tr><tr><td>Cota</td><td>${f(O[2]+q.y)}</td></tr>`+fk;
   $('info').classList.add('on');need=true;
 }
 document.querySelector('#info .x').onclick=()=>marcar(null);
