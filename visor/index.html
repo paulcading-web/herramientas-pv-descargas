@@ -283,12 +283,12 @@ function dibujarEje(){
     for(let s=Math.ceil(a.s/20)*20;s<b.s;s+=20){if(s<a.s)continue;const t=(s-a.s)/((b.s-a.s)||1),x=a.x+t*(b.x-a.x),y=a.y+t*(b.y-a.y)+.35,z=a.z+t*(b.z-a.z);
       const dx=b.x-a.x,dz=b.z-a.z,L=Math.hypot(dx,dz)||1,nx=-dz/L,nz=dx/L,m=s%100===0?3:1.5;
       tk.push(new THREE.Vector3(x-nx*m,y,z-nz*m),new THREE.Vector3(x+nx*m,y,z+nz*m));
-      if(s%100===0){const e=etiqueta(fPK(s).replace(/\.00$/,''),s%1000===0);e.position.set(x,y+1,z);e.userData.s=s;ejeGrupo.add(e);ejeEtq.push(e)}}}
+      {const e=etiqueta(fPK(s).replace(/\.00$/,''),s%1000===0);e.position.set(x,y+1,z);e.userData.s=s;ejeGrupo.add(e);ejeEtq.push(e)}}}
   ejeGrupo.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tk),new THREE.LineBasicMaterial({color:0xe53935})));
   need=true}
 // cuantas etiquetas segun el zoom: lejos solo km, medio cada 500 m, cerca cada 100 m
-const _r1=renderer.render.bind(renderer);renderer.render=(sc,c)=>{if(ejeGrupo.visible&&ejeEtq.length){const d=c.position.distanceTo(pivote),paso=d>4000?1000:d>1200?500:100,h=.038;
-  for(const e of ejeEtq){e.visible=e.userData.s%paso===0;e.scale.set(h*e.userData.asp*(e.userData.s%1000===0?1.15:1)/cam.aspect,h*(e.userData.s%1000===0?1.15:1),1)}}_r1(sc,c)};
+const _r1=renderer.render.bind(renderer);renderer.render=(sc,c)=>{if(ejeGrupo.visible&&ejeEtq.length){const d=c.position.distanceTo(pivote),paso=d>4000?1000:d>1200?500:d>350?100:20,h=.038;
+  for(const e of ejeEtq){e.visible=e.userData.s%paso===0;{const f=e.userData.s%1000===0?1.15:e.userData.s%100===0?1:.8;e.scale.set(h*e.userData.asp*f/cam.aspect,h*f,1)}}}_r1(sc,c)};
 $('pkGo').onclick=irPK;
 $('ejeTog').onclick=()=>{ejeGrupo.visible=!ejeGrupo.visible;$('ejeTog').classList.toggle('on',ejeGrupo.visible);need=true};
 if(location.hash==='#gps'&&!enMarco)setTimeout(()=>$('vGps').click(),1500);$('pkIn').onkeydown=e=>{if(e.key==='Enter')irPK()};
