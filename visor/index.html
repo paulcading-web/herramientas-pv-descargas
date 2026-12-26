@@ -75,7 +75,7 @@ button{font:inherit;color:inherit}
   <div class="body">
     <h3>Vista rápida</h3>
     <div class="pre"><button class="chip on" data-p="sup">Solo superficie</button><button class="chip" data-p="all">Todo el paquete</button></div>
-    <h3>Ir a PK · eje R1_JL</h3><div class="pre"><input id="pkIn" inputmode="decimal" placeholder="3+245" aria-label="Progresiva"><button class="chip" id="pkGo">Ir</button></div>
+    <h3>Ir a PK · eje R1_JL</h3><div class="pre"><button class="chip on" id="ejeTog" style="flex-basis:100%">Eje y PK en el modelo</button><input id="pkIn" inputmode="decimal" placeholder="3+245" aria-label="Progresiva"><button class="chip" id="pkGo">Ir</button></div>
     <h3>Materiales <small style="font-weight:400">· toca el cuadro de color para cambiarlo</small></h3><div id="mats"></div>
     <div class="pre" style="margin-top:10px"><button class="chip" id="resetCol">Colores por defecto</button></div>
     <h3>Carpetas</h3><div id="cars"></div>
@@ -193,7 +193,7 @@ async function cargarParte(urlJson,urlJs,prog){
 function resumen(extra){const tri=info.piezas.reduce((a,p)=>a+p.tri,0);$('sub').textContent=`${info.piezas.length} piezas · ${(tri/1000).toFixed(0)} mil triángulos`+(extra||'')}
 function colorear(lista){for(const m of new Set(lista.map(p=>p.material))){const c=misColores[m]||colorDefecto(m);if(c)pintar(m,c)}}
 // ---- ubicacion GPS + PK ----
-let EJES=[];fetch('ejes.json').then(r=>r.json()).then(j=>{EJES=j.ejes}).catch(()=>{});
+let EJES=[];fetch('ejes.json').then(r=>r.json()).then(j=>{EJES=j.ejes;if(typeof dibujarEje==='function'&&root&&info&&info.piezas.some(p=>p.carpeta==='ALINEAMIENTO V36'))dibujarEje()}).catch(()=>{});
 const RAD=Math.PI/180;
 function utm(lat,lon){const a=6378137,f=1/298.257223563,k0=.9996,e2=f*(2-f),ep=e2/(1-e2),l0=-75*RAD;
   const p=lat*RAD,N=a/Math.sqrt(1-e2*Math.sin(p)**2),T=Math.tan(p)**2,C=ep*Math.cos(p)**2,A=Math.cos(p)*(lon*RAD-l0);
@@ -263,7 +263,34 @@ function irPK(){if(!info)return;const t=$('pkIn').value.trim().replace(',','.');
   const E=x0+t2*(x1-x0),N=y0+t2*(y1-y0),O=info.origen,x=E-O[0],z=-(N-O[1]);const y=cotaBajo(x,z)??pivote.y;
   $('sheet').classList.remove('on');vista('3d',new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x,y,z),new THREE.Vector3(80,10,80)));
   gpsTexto(`<b>${ej.nombre} · PK ${fPK(s0+t2*(s1-s0))}</b><small>Ir a PK</small>`);setTimeout(()=>{if(!gpsModo)$('gpsBox').classList.remove('on')},5000)}
+
+// ---- eje R1_JL con progresivas sobre el modelo ----
+const ejeGrupo=new THREE.Group();ejeGrupo.visible=true;scene.add(ejeGrupo);const ejeEtq=[];
+function etiqueta(txt,grande){const c=document.createElement('canvas'),g=c.getContext('2d');const f=grande?44:34;g.font=`600 ${f}px Inter,system-ui,sans-serif`;
+  const w=Math.ceil(g.measureText(txt).width)+24,h=f+18;c.width=w;c.height=h;g.font=`600 ${f}px Inter,system-ui,sans-serif`;
+  g.fillStyle=grande?'rgba(229,57,53,.95)':'rgba(20,22,26,.85)';g.beginPath();g.roundRect(0,0,w,h,10);g.fill();g.fillStyle='#fff';g.textBaseline='middle';g.fillText(txt,12,h/2+1);
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,depthTest:false,transparent:true,sizeAttenuation:false}));
+  s.renderOrder=20;s.userData.asp=w/h;s.center.set(.5,0);return s}
+function dibujarEje(){
+  const ej=EJES[0];if(!ej||!info||ejeGrupo.children.length)return;const O=info.origen,p=ej.p;
+  const pts=[];let ult=null;
+  for(let i=0;i<p.length;i+=2){const [s,E,N]=p[i];const x=E-O[0],z=-(N-O[1]);let y=cotaBajo(x,z);if(y==null)y=ult??pivote.y;ult=y;pts.push({s,x,y,z})}
+  const geo=new THREE.BufferGeometry().setFromPoints(pts.map(q=>new THREE.Vector3(q.x,q.y+.35,q.z)));
+  ejeGrupo.add(new THREE.Line(geo,new THREE.LineBasicMaterial({color:0xe53935,depthTest:true})));
+  const tk=[];
+  for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i];
+    for(let s=Math.ceil(a.s/20)*20;s<b.s;s+=20){if(s<a.s)continue;const t=(s-a.s)/((b.s-a.s)||1),x=a.x+t*(b.x-a.x),y=a.y+t*(b.y-a.y)+.35,z=a.z+t*(b.z-a.z);
+      const dx=b.x-a.x,dz=b.z-a.z,L=Math.hypot(dx,dz)||1,nx=-dz/L,nz=dx/L,m=s%100===0?3:1.5;
+      tk.push(new THREE.Vector3(x-nx*m,y,z-nz*m),new THREE.Vector3(x+nx*m,y,z+nz*m));
+      if(s%100===0){const e=etiqueta(fPK(s).replace(/\.00$/,''),s%1000===0);e.position.set(x,y+1,z);e.userData.s=s;ejeGrupo.add(e);ejeEtq.push(e)}}}
+  ejeGrupo.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tk),new THREE.LineBasicMaterial({color:0xe53935})));
+  need=true}
+// cuantas etiquetas segun el zoom: lejos solo km, medio cada 500 m, cerca cada 100 m
+const _r1=renderer.render.bind(renderer);renderer.render=(sc,c)=>{if(ejeGrupo.visible&&ejeEtq.length){const d=c.position.distanceTo(pivote),paso=d>4000?1000:d>1200?500:100,h=.038;
+  for(const e of ejeEtq){e.visible=e.userData.s%paso===0;e.scale.set(h*e.userData.asp*(e.userData.s%1000===0?1.15:1)/cam.aspect,h*(e.userData.s%1000===0?1.15:1),1)}}_r1(sc,c)};
 $('pkGo').onclick=irPK;
+$('ejeTog').onclick=()=>{ejeGrupo.visible=!ejeGrupo.visible;$('ejeTog').classList.toggle('on',ejeGrupo.visible);need=true};
 if(location.hash==='#gps'&&!enMarco)setTimeout(()=>$('vGps').click(),1500);$('pkIn').onkeydown=e=>{if(e.key==='Enter')irPK()};
 try{
   const r0=await cargarParte('modelo.json','modelo.js',(n,tot)=>{$('lt').textContent=`Descargando modelo… ${(n/1048576).toFixed(1)} MB`+(tot?` de ${(tot/1048576).toFixed(1)}`:'');if(tot)$('bar').firstChild.style.width=(100*n/tot)+'%'});
@@ -281,9 +308,9 @@ if(root)for(const [nom,uj,ujs] of [['alineamiento V36','n36_web.json','n36.js'],
     root.add(r.obj);root.updateMatrixWorld(true);
     if(uj==='n36_web.json'){const b=caja(visibles());if(b){todo=b;rVista=Math.max(30,b.getSize(new THREE.Vector3()).length()/2);scene.fog.near=rVista*3;scene.fog.far=rVista*14;}}
     info.piezas.push(...r.inf.piezas);colorear(r.inf.piezas);
-    const prev=document.querySelector('.chip.on')?.dataset.p;armarPanel();
+    const prev=document.querySelector('.chip.on[data-p]')?.dataset.p;armarPanel();
     if(prev)preset(prev);else{for(const p of r.inf.piezas)if(!(p.material in estado.mat))estado.mat[p.material]=!esOculto(p.material);aplicar()}
-    resumen();if(uj==='n36_web.json')vista('3d',todo,600);
+    resumen();if(uj==='n36_web.json'){vista('3d',todo,600);dibujarEje();}
   }catch(e){console.error(e);resumen(` · no se pudieron cargar ${nom}`)}
 }
 
@@ -393,12 +420,12 @@ async function cargarOcultos(){if(ocultosPedidos||!root)return;ocultosPedidos=tr
   for(const [nom,uj,ujs] of [['bases y rellenos del V36','n36_ocultos_web.json','n36_ocultos.js'],['uñas y afirmado de veredas','nver_ocultos_web.json','nver_ocultos.js']]){
     try{const r=await cargarParte(uj,ujs,(n,tot)=>resumen(` · cargando ${nom} ${(n/1048576).toFixed(1)}${tot?' de '+(tot/1048576).toFixed(1):''} MB`));
       root.add(r.obj);root.updateMatrixWorld(true);info.piezas.push(...r.inf.piezas);colorear(r.inf.piezas);
-      const prev=document.querySelector('.chip.on')?.dataset.p;armarPanel();if(prev)preset(prev);resumen()}catch(e){console.error(e);resumen(` · no se pudieron cargar ${nom}`)}}}
+      const prev=document.querySelector('.chip.on[data-p]')?.dataset.p;armarPanel();if(prev)preset(prev);resumen()}catch(e){console.error(e);resumen(` · no se pudieron cargar ${nom}`)}}}
 function preset(k){if(k==='all')cargarOcultos();
   for(const m of new Set(info.piezas.map(p=>p.material)))estado.mat[m]=k==='all'||!esOculto(m);
-  document.querySelectorAll('.chip').forEach(b=>b.classList.toggle('on',b.dataset.p===k));aplicar();
+  document.querySelectorAll('.chip[data-p]').forEach(b=>b.classList.toggle('on',b.dataset.p===k));aplicar();
 }
-document.querySelectorAll('.chip').forEach(b=>b.onclick=()=>preset(b.dataset.p));
+document.querySelectorAll('.chip[data-p]').forEach(b=>b.onclick=()=>preset(b.dataset.p));
 function armarPanel(){
   const mats={};const carp={};
   for(const p of info.piezas){mats[p.material]=(mats[p.material]||0)+1;(carp[p.carpeta]??={})[p.grupo]=1}
@@ -407,7 +434,7 @@ function armarPanel(){
   $('cars').innerHTML=Object.keys(carp).sort().map(c=>`<label class="row"><input type="checkbox" value="${esc(c)}"><span><b>${esc(c)}</b></span></label>`+
     Object.keys(carp[c]).sort().map(g=>`<label class="row g"><input type="checkbox" value="${esc(c+'|'+g)}"><span>${esc(g.split('/').pop())}</span></label>`).join('')).join('');
   document.querySelectorAll('#mats .cp').forEach(i=>{i.onclick=e=>e.stopPropagation();i.oninput=()=>{pintar(i.dataset.m,i.value);misColores[i.dataset.m]=i.value;try{localStorage.setItem('visorColores',JSON.stringify(misColores))}catch(e){}}});
-  document.querySelectorAll('#mats input[type=checkbox]').forEach(i=>i.onchange=()=>{estado.mat[i.value]=i.checked;document.querySelectorAll('.chip').forEach(b=>b.classList.remove('on'));aplicar()});
+  document.querySelectorAll('#mats input[type=checkbox]').forEach(i=>i.onchange=()=>{estado.mat[i.value]=i.checked;document.querySelectorAll('.chip[data-p]').forEach(b=>b.classList.remove('on'));aplicar()});
   document.querySelectorAll('#cars input').forEach(i=>i.onchange=()=>{estado.car[i.value]=i.checked;aplicar()});
 }
 $('resetCol').onclick=()=>{misColores={};try{localStorage.removeItem('visorColores')}catch(e){}
