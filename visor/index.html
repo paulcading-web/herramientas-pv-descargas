@@ -99,6 +99,7 @@ button{font:inherit;color:inherit}
   <button class="ib" id="v3d" title="Vista 3D"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>3D</button>
   <button class="ib" id="vSel" title="Acercar a lo seleccionado"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20M11 8v6M8 11h6"/></svg>Enfocar</button>
   <button class="ib" id="vGps" title="Mi ubicación (toca otra vez para seguirte, otra más para apagar)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg><span id="gpsL">GPS</span></button>
+  <button class="ib on" id="vPk" title="Prender o apagar las progresivas del eje R1_JL"><svg viewBox="0 0 24 24"><path d="M4 18h16"/><path d="M6 18v-4M12 18v-6M18 18v-4"/><path d="M9 7h6"/></svg>PK</button>
   <button class="ib" id="vMed" title="Medir distancia, desnivel y pendiente entre dos puntos"><svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg>Medir</button>
 </nav>
 <div id="hint">1 dedo: girar · 2 dedos: mover y zoom · doble toque: acercar</div>
@@ -302,7 +303,7 @@ function dibujarEje(){
   ejeGrupo.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tk),new THREE.LineBasicMaterial({color:0xe53935})));
   need=true}
 // cuantas etiquetas segun el zoom: lejos solo km, medio cada 500 m, cerca cada 100 m
-const _r1=renderer.render.bind(renderer);renderer.render=(sc,c)=>{if(ejeGrupo.visible&&ejeEtq.length){const d=c.position.distanceTo(pivote),paso=d>4000?1000:d>1200?500:d>350?100:20,h=.038;
+const _r1=renderer.render.bind(renderer);renderer.render=(sc,c)=>{if(ejeGrupo.visible&&ejeEtq.length){const d=c.position.distanceTo(pivote),paso=d>4000?1000:d>1200?500:d>350?100:20,h=c.aspect<1?.024:.038;
   for(const e of ejeEtq){e.visible=e.userData.s%paso===0;{const f=e.userData.s%1000===0?1.15:e.userData.s%100===0?1:.8;e.scale.set(h*e.userData.asp*f/cam.aspect,h*f,1)}}}_r1(sc,c)};
 // ---- medir: toca dos puntos -> distancia, desnivel y pendiente ----
 let medirOn=false,medP=[];const medGrupo=new THREE.Group();scene.add(medGrupo);
@@ -414,7 +415,9 @@ $('notasCsv').onclick=()=>bajar('notas_visor.csv','\ufeffN;Nota;PK;Este;Norte;Co
 $('notasKml').onclick=()=>bajar('notas_visor.kml','<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Notas del visor</name>'+NOTAS.map((n,i)=>{const [la,lo]=geo(n.E,n.N);return `<Placemark><name>${i+1}. ${esc(n.texto)}</name><description>${esc(n.pk+' · '+n.fecha)}</description><Point><coordinates>${lo.toFixed(7)},${la.toFixed(7)}</coordinates></Point></Placemark>`}).join('')+'</Document></kml>','application/vnd.google-earth.kml+xml');
 $('pkGo').onclick=irPK;
 if('serviceWorker' in navigator&&!enMarco&&location.hostname.endsWith('github.io'))navigator.serviceWorker.register('sw.js').catch(()=>{});
-$('ejeTog').onclick=()=>{ejeGrupo.visible=!ejeGrupo.visible;$('ejeTog').classList.toggle('on',ejeGrupo.visible);need=true};
+function ponerEje(v){ejeGrupo.visible=v;$('ejeTog').classList.toggle('on',v);$('vPk').classList.toggle('on',v);try{localStorage.setItem('visorPK',v?'1':'0')}catch(e){};need=true}
+$('ejeTog').onclick=()=>ponerEje(!ejeGrupo.visible);$('vPk').onclick=()=>ponerEje(!ejeGrupo.visible);
+try{if(localStorage.getItem('visorPK')==='0')ponerEje(false)}catch(e){}
 if(location.hash==='#gps'&&!enMarco)setTimeout(()=>$('vGps').click(),1500);$('pkIn').onkeydown=e=>{if(e.key==='Enter')irPK()};
 try{
   const r0=await cargarParte('modelo.json','modelo.js',(n,tot)=>{$('lt').textContent=`Descargando modelo… ${(n/1048576).toFixed(1)} MB`+(tot?` de ${(tot/1048576).toFixed(1)}`:'');if(tot)$('bar').firstChild.style.width=(100*n/tot)+'%'});
