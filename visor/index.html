@@ -78,6 +78,8 @@ button{font:inherit;color:inherit}
     <h3>Ir a PK o ver su sección · eje R1_JL</h3><div class="pre"><button class="chip on" id="ejeTog" style="flex-basis:100%">Eje y PK en el modelo</button><input id="pkIn" inputmode="decimal" placeholder="3+245" aria-label="Progresiva"><button class="chip" id="pkGo">Ir</button><button class="chip" id="secGo">Sección</button></div>
     <h3>Materiales <small style="font-weight:400">· toca el cuadro de color para cambiarlo</small></h3><div id="mats"></div>
     <div class="pre" style="margin-top:10px"><button class="chip" id="resetCol">Colores por defecto</button></div>
+    <h3>Ver solo un tramo · eje R1_JL</h3><div class="pre"><input id="trA" class="pkx" inputmode="decimal" placeholder="desde 2+000" aria-label="PK desde"><input id="trZ" class="pkx" inputmode="decimal" placeholder="hasta 3+000" aria-label="PK hasta"><button class="chip" id="trGo">Ver tramo</button><button class="chip" id="trX">Todo</button></div><small id="trB" style="color:var(--mute)">Mostrando todo</small>
+    <h3>Notas de campo <small style="font-weight:400">· se guardan en este celular</small></h3><div id="notasL"></div><div class="pre" style="margin-top:8px"><button class="chip" id="notasKml">Exportar KML</button><button class="chip" id="notasCsv">Exportar Excel (CSV)</button></div>
     <h3>Carpetas</h3><div id="cars"></div>
   </div>
 </aside>
@@ -108,6 +110,11 @@ button{font:inherit;color:inherit}
 #pkIn{min-height:40px;width:130px;padding:6px 10px;border-radius:20px;border:1px solid var(--line);background:transparent;color:var(--ink);font:inherit}
 </style>
 <div id="gpsBox" role="status"></div>
+<style>.pkx{min-height:40px;width:118px;padding:6px 10px;border-radius:20px;border:1px solid var(--line);background:transparent;color:var(--ink);font:inherit}
+#notaDlg{position:fixed;z-index:9;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;padding:16px}#notaDlg.on{display:flex}
+#notaDlg div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;width:min(420px,100%)}
+#notaTx{width:100%;min-height:90px;margin:8px 0;border-radius:10px;border:1px solid var(--line);background:#0f1215;color:var(--ink);font:inherit;padding:8px}</style>
+<div id="notaDlg" role="dialog" aria-label="Nueva nota"><div><b>Nueva nota en este punto</b><textarea id="notaTx" placeholder="Ej.: falta sardinel, junta abierta, revisar cota…"></textarea><div class="pre"><button class="chip on" id="notaOk">Guardar</button><button class="chip" id="notaNo">Cancelar</button></div></div></div>
 <style>
 #secc{position:fixed;z-index:5;left:0;right:0;bottom:0;height:min(58vh,460px);background:var(--panel);border-top:1px solid var(--line);display:none;flex-direction:column;padding-bottom:env(safe-area-inset-bottom);backdrop-filter:blur(8px)}
 #secc.on{display:flex}#secc header{display:flex;align-items:center;padding:8px 12px;gap:8px}#secc header b{flex:1;font-size:15px}
@@ -364,7 +371,49 @@ function dibujarSeccion(pe,segs){
 $('secX').onclick=()=>$('secc').classList.remove('on');
 $('secGo').onclick=()=>{const t=$('pkIn').value.trim().replace(',','.');const s=t.includes('+')?(+t.split('+')[0])*1000+(+t.split('+')[1]):+t;
   if(!isFinite(s)||!t){$('pkIn').style.borderColor='#e5534b';return}$('pkIn').style.borderColor='';$('sheet').classList.remove('on');seccion(s)};
+// ---- ver solo un tramo (PK desde - hasta) ----
+let tramo=null;const rangoPieza=new Map();
+function rangoDe(o){let r=rangoPieza.get(o);if(r)return r;const a=o.geometry.attributes.position,st=Math.max(1,Math.floor(a.count/60)),v=new THREE.Vector3(),O=info.origen;
+  let s0=1e9,s1=-1e9,dm=1e9;for(let i=0;i<a.count;i+=st){v.fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld);const p=proyectar(O[0]+v.x,O[1]-v.z);if(!p)continue;s0=Math.min(s0,p.s);s1=Math.max(s1,p.s);dm=Math.min(dm,p.d)}
+  r={s0,s1,dm};rangoPieza.set(o,r);return r}
+function planoEn(s,haciaAdelante){const pe=puntoEje(s),O=info.origen;const n=new THREE.Vector3(pe.tx,0,-pe.ty);if(!haciaAdelante)n.negate();
+  return new THREE.Plane().setFromNormalAndCoplanarPoint(n,new THREE.Vector3(pe.E-O[0],0,-(pe.N-O[1])))}
+function enTramo(o){if(!tramo)return true;const r=rangoDe(o);return r.dm<80&&r.s1>=tramo[0]-5&&r.s0<=tramo[1]+5}
+function aplicarTramo(){renderer.clippingPlanes=tramo?[planoEn(tramo[0],true),planoEn(tramo[1],false)]:[];aplicar();
+  $('trB').textContent=tramo?`Mostrando ${fPK(tramo[0])} a ${fPK(tramo[1])}`:'Mostrando todo';
+  if(tramo){const a=puntoEje(tramo[0]),b=puntoEje(tramo[1]),O=info.origen;const box=new THREE.Box3();
+    for(const q of [a,b])box.expandByPoint(new THREE.Vector3(q.E-O[0],cotaBajo(q.E-O[0],-(q.N-O[1]))??pivote.y,-(q.N-O[1])));box.expandByScalar(40);vista('3d',box)}}
+const leePK=t=>{t=(t||'').trim().replace(',','.');return t.includes('+')?(+t.split('+')[0])*1000+(+t.split('+')[1]):+t};
+$('trGo').onclick=()=>{const a=leePK($('trA').value),b=leePK($('trZ').value);if(!isFinite(a)||!isFinite(b)||!$('trA').value||!$('trZ').value||a===b){$('trB').textContent='Escribe PK desde y hasta (ej. 2+000 y 3+000)';return}
+  tramo=[Math.min(a,b),Math.max(a,b)];$('sheet').classList.remove('on');aplicarTramo()};
+$('trX').onclick=()=>{tramo=null;aplicarTramo()};
+
+// ---- notas de campo (se guardan en este celular; exportar a KML/CSV) ----
+let NOTAS=[];try{NOTAS=JSON.parse(localStorage.getItem('visorNotas')||'[]')}catch(e){}
+const notasGrupo=new THREE.Group();scene.add(notasGrupo);let notaPunto=null;
+function guardarNotas(){try{localStorage.setItem('visorNotas',JSON.stringify(NOTAS))}catch(e){}}
+function dibujarNotas(){if(!info)return;while(notasGrupo.children.length){const o=notasGrupo.children.pop();o.material.map?.dispose();o.material.dispose()}
+  const O=info.origen;NOTAS.forEach((n,i)=>{const e=etiqueta('📍 '+(i+1),false);e.material.color.set(0xffd54f);e.position.set(n.E-O[0],n.z-O[2]+1,-(n.N-O[1]));e.userData.s=-2;e.userData.nota=i;notasGrupo.add(e)});
+  $('notasL').innerHTML=NOTAS.length?NOTAS.map((n,i)=>`<div class="row" data-n="${i}"><span><b>${i+1}.</b> ${esc(n.texto)}<br><em>${n.pk?esc(n.pk)+' · ':''}${esc(n.fecha)}</em></span><button class="ib" data-b="${i}" aria-label="Borrar nota" style="min-width:36px;height:36px">×</button></div>`).join(''):'<em style="color:var(--mute)">Aún no hay notas. Toca un punto del modelo y elige «Agregar nota».</em>';
+  document.querySelectorAll('#notasL .row').forEach(r=>r.onclick=e=>{if(e.target.dataset.b!=null)return;const n=NOTAS[+r.dataset.n];$('sheet').classList.remove('on');
+    vista('sel',new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(n.E-O[0],n.z-O[2],-(n.N-O[1])),new THREE.Vector3(40,10,40)))});
+  document.querySelectorAll('#notasL [data-b]').forEach(b=>b.onclick=()=>{const i=+b.dataset.b;NOTAS.splice(i,1);guardarNotas();dibujarNotas()});
+  need=true}
+const _r3=renderer.render.bind(renderer);renderer.render=(sc,c)=>{for(const o of notasGrupo.children){const h=.034;o.scale.set(h*o.userData.asp/cam.aspect,h,1)}_r3(sc,c)};
+function abrirNota(){if(!notaPunto)return;$('notaDlg').classList.add('on');$('notaTx').value='';$('notaTx').focus()}
+$('notaOk').onclick=()=>{const t=$('notaTx').value.trim();if(!t){$('notaTx').focus();return}const P=notaPunto,O=info.origen;const E=O[0]+P.x,N=O[1]-P.z,z=O[2]+P.y,pk=proyectar(E,N);
+  NOTAS.push({texto:t,E,N,z,pk:pk&&pk.d<300?`PK ${fPK(pk.s)} ${pk.d.toFixed(1)} m ${pk.lado}`:'',fecha:new Date().toLocaleString('es-PE')});guardarNotas();dibujarNotas();$('notaDlg').classList.remove('on')};
+$('notaNo').onclick=()=>$('notaDlg').classList.remove('on');
+function bajar(nombre,txt,tipo){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:tipo}));a.download=nombre;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
+function geo(E,N){const k0=.9996,a=6378137,f=1/298.257223563,e2=f*(2-f),ep=e2/(1-e2),x=E-5e5,y=N-1e7,M=y/k0,mu=M/(a*(1-e2/4-3*e2*e2/64-5*e2**3/256)),e1=(1-Math.sqrt(1-e2))/(1+Math.sqrt(1-e2));
+  const p1=mu+(3*e1/2-27*e1**3/32)*Math.sin(2*mu)+(21*e1*e1/16-55*e1**4/32)*Math.sin(4*mu)+(151*e1**3/96)*Math.sin(6*mu);
+  const C=ep*Math.cos(p1)**2,T=Math.tan(p1)**2,Nn=a/Math.sqrt(1-e2*Math.sin(p1)**2),R=a*(1-e2)/(1-e2*Math.sin(p1)**2)**1.5,D=x/(Nn*k0);
+  const lat=p1-(Nn*Math.tan(p1)/R)*(D*D/2-(5+3*T+10*C-4*C*C-9*ep)*D**4/24+(61+90*T+298*C+45*T*T-252*ep-3*C*C)*D**6/720);
+  const lon=-75*RAD+(D-(1+2*T+C)*D**3/6+(5-2*C+28*T-3*C*C+8*ep+24*T*T)*D**5/120)/Math.cos(p1);return [lat/RAD,lon/RAD]}
+$('notasCsv').onclick=()=>bajar('notas_visor.csv','\ufeffN;Nota;PK;Este;Norte;Cota;Fecha\n'+NOTAS.map((n,i)=>[i+1,'"'+n.texto.replace(/"/g,'""')+'"',n.pk,n.E.toFixed(3),n.N.toFixed(3),n.z.toFixed(3),n.fecha].join(';')).join('\n'),'text/csv');
+$('notasKml').onclick=()=>bajar('notas_visor.kml','<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Notas del visor</name>'+NOTAS.map((n,i)=>{const [la,lo]=geo(n.E,n.N);return `<Placemark><name>${i+1}. ${esc(n.texto)}</name><description>${esc(n.pk+' · '+n.fecha)}</description><Point><coordinates>${lo.toFixed(7)},${la.toFixed(7)}</coordinates></Point></Placemark>`}).join('')+'</Document></kml>','application/vnd.google-earth.kml+xml');
 $('pkGo').onclick=irPK;
+if('serviceWorker' in navigator&&!enMarco&&location.hostname.endsWith('github.io'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 $('ejeTog').onclick=()=>{ejeGrupo.visible=!ejeGrupo.visible;$('ejeTog').classList.toggle('on',ejeGrupo.visible);need=true};
 if(location.hash==='#gps'&&!enMarco)setTimeout(()=>$('vGps').click(),1500);$('pkIn').onkeydown=e=>{if(e.key==='Enter')irPK()};
 try{
@@ -385,7 +434,7 @@ if(root)for(const [nom,uj,ujs] of [['alineamiento V36','n36_web.json','n36.js'],
     info.piezas.push(...r.inf.piezas);colorear(r.inf.piezas);
     const prev=document.querySelector('.chip.on[data-p]')?.dataset.p;armarPanel();
     if(prev)preset(prev);else{for(const p of r.inf.piezas)if(!(p.material in estado.mat))estado.mat[p.material]=!esOculto(p.material);aplicar()}
-    resumen();if(uj==='n36_web.json'){vista('3d',todo,600);dibujarEje();}
+    resumen();if(uj==='n36_web.json'){vista('3d',todo,600);dibujarEje();dibujarNotas();}
   }catch(e){console.error(e);resumen(` · no se pudieron cargar ${nom}`)}
 }
 
@@ -485,7 +534,7 @@ function acercar(P){const d=Math.max(6,cam.position.distanceTo(P)*.35);
 // ---- capas ----
 function aplicar(){
   for(const p of info.piezas){const vis=estado.mat[p.material]!==false&&estado.car[p.carpeta+'|'+p.grupo]!==false&&estado.car[p.carpeta]!==false;
-    (piezas.get(p.id)||[]).forEach(o=>o.visible=vis)}
+    (piezas.get(p.id)||[]).forEach(o=>o.visible=vis&&enTramo(o))}
   document.querySelectorAll('#mats input[type=checkbox]').forEach(i=>i.checked=estado.mat[i.value]!==false);
   document.querySelectorAll('#cars input').forEach(i=>i.checked=estado.car[i.value]!==false);
   need=true;
@@ -529,6 +578,7 @@ function marcar(hit){
   const f=v=>v.toLocaleString('es-PE',{minimumFractionDigits:3,maximumFractionDigits:3});
   const pk=proyectar(O[0]+q.x,O[1]-q.z);const fk=pk&&pk.d<300?`<tr><td>PK (${esc(pk.eje)})</td><td>${fPK(pk.s)}</td></tr><tr><td>Desfase</td><td>${pk.d<0.05?'sobre el eje':f(pk.d).replace(/0$/,'')+' m '+(pk.lado==='izq'?'izq':'der')}</td></tr>`:'';
   $('iT').innerHTML=`<tr><td>Este</td><td>${f(O[0]+q.x)}</td></tr><tr><td>Norte</td><td>${f(O[1]-q.z)}</td></tr><tr><td>Cota</td><td>${f(O[2]+q.y)}</td></tr>`+fk;
+  $('iT').innerHTML+=`<tr><td colspan="2"><button class="chip" id="notaAdd" style="margin-top:6px">Agregar nota aquí</button></td></tr>`;notaPunto=q.clone();$('notaAdd').onclick=abrirNota;
   $('info').classList.add('on');need=true;
 }
 document.querySelector('#info .x').onclick=()=>marcar(null);
