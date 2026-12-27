@@ -1,5 +1,5 @@
 // Visor sin internet: guarda en el celular todo lo que el visor descarga (página, modelo, three.js).
-const CACHE='visor-v1';
+const CACHE='visor-v2';
 const BASE=['./','index.html','ejes.json','modelo.json','modelo.js','n36_web.json','n36.js','ramal_web.json','ramal.js','nver_web.json','nver.js','faltantes_web.json','faltantes.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(BASE)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n!==CACHE).map(n=>caches.delete(n)))).then(()=>self.clients.claim()))});
